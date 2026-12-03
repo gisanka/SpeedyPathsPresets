@@ -1,48 +1,46 @@
-# SpeedyPaths Preset Switcher
+# SpeedyPaths Preset Switcher — Valheim 1.0 port
 
-A Valheim companion mod for [SpeedyPaths](https://thunderstore.io/c/valheim/p/Nextek/SpeedyPaths/). It lets players define multiple SpeedyPaths configurations and switch between them in game with a configurable hotkey.
+A Valheim companion mod for SpeedyPaths. It lets players define multiple SpeedyPaths configurations and switch between them in game with a configurable hotkey.
+
+This branch/project is ported from the Early Access version to the **Valheim 1.0.x** modding stack.
+
+## Port changes
+
+- Jotunn updated from 2.29.0 to 2.30.2, the 1.0-compatible line.
+- `Player.OnSpawned(bool)` is patched explicitly to avoid Harmony overload ambiguity on Valheim 1.0.
+- BepInEx package metadata updated to 5.4.2351.
+- The old Early Access Thunderstore dependency `Nextek-SpeedyPaths-1.0.9` was removed from `manifest.json` so a mod manager does not reinstall the incompatible EA SpeedyPaths build.
+- The runtime hard dependency still uses `nex.SpeedyPaths`, so the separately ported SpeedyPaths 1.0 build should keep that GUID.
+- Legacy Unity assembly-copy steps were removed because this plugin has no Unity assets and those steps coupled the project to stale Early Access game assemblies.
 
 The Thunderstore-facing README lives in `SpeedyPathsPresets/README.md`.
 
-## Development Setup
+## Development setup
 
-1. Install the .NET SDK.
-2. Install Valheim with BepInExPack Valheim, Jotunn, and SpeedyPaths.
+1. Install the .NET SDK with .NET Framework targeting support.
+2. Install Valheim 1.0.x with BepInExPack Valheim, Jotunn 2.30.x, and your Valheim 1.0-compatible SpeedyPaths port.
 3. Configure your local Valheim paths in `Environment.props`:
-    -VALHEIM_INSTALL
-    -BEPINEX_PATH (chose correct profile if a mod manager is handling the BepInEx installation)
-    -MOD_DEPLOYPATH (when using a mod manager set to $(BEPINEX_PATH)\plugins)
-4. Build the solution with Visual Studio or `dotnet build SpeedyPathsPresets.sln`.
+   - `VALHEIM_INSTALL`
+   - `BEPINEX_PATH`
+   - `MOD_DEPLOYPATH`
+4. Build with:
 
-The project targets `.NET Framework 4.8`, as expected by the Valheim/BepInEx modding stack used here.
+```powershell
+.\build.bat
+```
 
-## Build Automation
+or:
 
-Deployment to local plugin folder will be done in `scripts/publish.ps1` after each build on Windows.
+```powershell
+dotnet build SpeedyPathsPresets.sln -c Release
+```
 
-### Debug
+The project targets `.NET Framework 4.8`. Jotunn 2.30.2's NuGet package targets .NET Framework 4.6.2 and is compatible with `net48`.
 
-The compiled plugin is copied to `<ValheimDir>\BepInEx\plugins` or to the path configured in `MOD_DEPLOYPATH`.
+## Release output
 
-### Release
-
-Release will be built with dotnet build -c Release
-
-The Release-build creates a Thunderstore-ready zip at:
+A Release build creates the Thunderstore-ready zip at:
 
 ```text
 SpeedyPathsPresets/bin/Release/net48/SpeedyPathsPresets.zip
 ```
-
-The package contains:
-
-- `manifest.json`
-- `README.md`
-- `CHANGELOG.md`
-- `icon.png`
-- `plugins/SpeedyPathsPresets.dll`
-
-## Actions after a game update
-
-When Valheim updates it is likely that parts of the assembly files change.
-If this is the case, the references to the assembly files must be renewed in Visual Studio and Unity.

@@ -1,11 +1,10 @@
 {
   "name": "SpeedyPathsPresets",
-  "description": "Preset switcher for the Valheim SpeedyPaths mod.",
-  "version_number": "0.1.0",
+  "description": "Valheim 1.0-compatible preset switcher for the SpeedyPaths mod.",
+  "version_number": "0.2.1",
   "website_url": "https://github.com/gisanka/SpeedyPathsPresets",
   "dependencies": [
-    "denikson-BepInExPack_Valheim-5.4.2333",
-    "ValheimModding-Jotunn-2.29.0",
-    "Nextek-SpeedyPaths-1.0.9"
+    "denikson-BepInExPack_Valheim-5.4.2351",
+    "ValheimModding-Jotunn-2.30.2"
   ]
 }

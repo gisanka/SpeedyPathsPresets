@@ -1,27 +1,26 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using BepInEx;
 using BepInEx.Bootstrap;
 using BepInEx.Configuration;
-using Jotunn.Entities;
-using Jotunn.Managers;
+using HarmonyLib;
 using Jotunn.Extensions;
 using UnityEngine;
-using HarmonyLib;
 
 namespace SpeedyPathsPresets
 {
     [BepInPlugin(PluginGUID, PluginName, PluginVersion)]
-    [BepInDependency(Jotunn.Main.ModGuid)]
+    [BepInDependency(Jotunn.Main.ModGuid, "2.30.0")]
     [BepInDependency(SpeedyPathsGuid, BepInDependency.DependencyFlags.HardDependency)]
     internal class SpeedyPathsPresets : BaseUnityPlugin
     {
         public const string PluginGUID = "maxime.SpeedyPathsPresets";
         public const string PluginName = "SpeedyPaths Preset Switcher";
-        public const string PluginVersion = "0.1.0";
+        public const string PluginVersion = "0.2.1";
 
         private const string SpeedyPathsGuid = "nex.SpeedyPaths";
-        private ConfigFile _speedyPathsConfig;
+
         private static readonly string[] SpeedyPathsValueSections =
         {
             "SpeedModifiers",
@@ -29,16 +28,18 @@ namespace SpeedyPathsPresets
             "SpeedModifiers_Biomes",
             "StaminaModifiers_Biomes"
         };
+
+        private ConfigFile _speedyPathsConfig;
         private ConfigEntry<KeyboardShortcut> _toggleKey;
         private ConfigEntry<string> _presetNames;
         private ConfigEntry<bool> _generatePresetConfigs;
-        private string[] _presets;
-        private int _currentPreset = 0;
+        private string[] _presets = Array.Empty<string>();
+        private int _currentPreset;
 
         private Harmony _harmony;
         internal static SpeedyPathsPresets Instance;
 
-        private class PresetConfig
+        private sealed class PresetConfig
         {
             public string Name;
             public ConfigEntry<bool> UseGlobalValues;
@@ -46,7 +47,8 @@ namespace SpeedyPathsPresets
             public ConfigEntry<float> StaminaModifierGlobal;
         }
 
-        private readonly Dictionary<string, PresetConfig> _presetConfigs = new();
+        private readonly Dictionary<string, PresetConfig> _presetConfigs =
+            new(StringComparer.OrdinalIgnoreCase);
 
         private void Awake()
         {
@@ -87,10 +89,9 @@ namespace SpeedyPathsPresets
                 }
 
                 CreatePresetConfigs();
-
                 _generatePresetConfigs.Value = false;
 
-                Jotunn.Logger.LogInfo("Preset configuration options regenerated.");
+                Logger.LogInfo("Preset configuration options regenerated.");
             };
 
             BaseUnityPlugin speedyPaths = GetSpeedyPathsPlugin();
@@ -98,12 +99,22 @@ namespace SpeedyPathsPresets
             if (speedyPaths != null)
             {
                 _speedyPathsConfig = speedyPaths.Config;
-                Jotunn.Logger.LogInfo($"Found {speedyPaths.Info.Metadata.Name}");
+                Logger.LogInfo($"Found {speedyPaths.Info.Metadata.Name} {speedyPaths.Info.Metadata.Version}");
             }
 
             CreatePresetConfigs();
 
-            Jotunn.Logger.LogInfo("SpeedyPaths Configuration Switcher has loaded");
+            Logger.LogInfo($"{PluginName} {PluginVersion} loaded for Valheim 1.0.x");
+        }
+
+        private void OnDestroy()
+        {
+            _harmony?.UnpatchSelf();
+
+            if (ReferenceEquals(Instance, this))
+            {
+                Instance = null;
+            }
         }
 
         private void ApplyPresetByIndex(int presetIndex)
@@ -115,15 +126,15 @@ namespace SpeedyPathsPresets
 
             if (presetIndex < 0 || presetIndex >= _presets.Length)
             {
-                Jotunn.Logger.LogWarning($"Invalid preset index: {presetIndex}");
+                Logger.LogWarning($"Invalid preset index: {presetIndex}");
                 return;
             }
 
-            string preset = _presets[presetIndex].Trim();
+            string preset = _presets[presetIndex];
 
             if (!_presetConfigs.TryGetValue(preset, out PresetConfig presetConfig))
             {
-                Jotunn.Logger.LogWarning($"No config found for preset: {preset}");
+                Logger.LogWarning($"No config found for preset: {preset}");
                 return;
             }
 
@@ -144,7 +155,7 @@ namespace SpeedyPathsPresets
                 $"SpeedyPaths Preset: {preset}"
             );
 
-            Jotunn.Logger.LogInfo($"Applied preset: {preset}");
+            Logger.LogInfo($"Applied preset: {preset}");
         }
 
         private void ApplyGlobalPreset(float speedModifier, float staminaModifier)
@@ -178,7 +189,7 @@ namespace SpeedyPathsPresets
                 staminaModifier
             );
 
-            Jotunn.Logger.LogInfo(
+            Logger.LogInfo(
                 $"Applied global preset to SpeedyPaths: Speed={speedModifier}, Stamina={staminaModifier}"
             );
         }
@@ -191,7 +202,7 @@ namespace SpeedyPathsPresets
         {
             foreach (ConfigDefinition definition in config.Keys)
             {
-                if (definition.Section != section)
+                if (!string.Equals(definition.Section, section, StringComparison.Ordinal))
                 {
                     continue;
                 }
@@ -212,7 +223,8 @@ namespace SpeedyPathsPresets
                 return;
             }
 
-            // PresetConfig does not store the section name, so use one of its entries to reach it
+            // BindConfigInOrder can prefix the visible section name. Use the actual
+            // ConfigDefinition section from an already-bound entry instead of rebuilding it.
             string presetSection = presetConfig.UseGlobalValues.Definition.Section;
 
             foreach (string targetSection in SpeedyPathsValueSections)
@@ -224,7 +236,7 @@ namespace SpeedyPathsPresets
                 );
             }
 
-            Jotunn.Logger.LogInfo($"Applied detailed preset to SpeedyPaths: {presetConfig.Name}");
+            Logger.LogInfo($"Applied detailed preset to SpeedyPaths: {presetConfig.Name}");
         }
 
         private void ApplyDetailedPresetSection(
@@ -235,22 +247,21 @@ namespace SpeedyPathsPresets
         {
             foreach (ConfigDefinition definition in speedyPathsConfig.Keys)
             {
-                if (definition.Section != sourceSection)
+                if (!string.Equals(definition.Section, sourceSection, StringComparison.Ordinal))
                 {
                     continue;
                 }
 
-                ConfigDefinition presetDefinition = new ConfigDefinition(
+                ConfigDefinition presetDefinition = new(
                     presetSection,
                     definition.Key
                 );
 
                 if (!Config.TryGetEntry<float>(presetDefinition, out ConfigEntry<float> presetEntry))
                 {
-                    Jotunn.Logger.LogWarning(
+                    Logger.LogWarning(
                         $"Could not find preset config value: [{presetSection}] {definition.Key}"
                     );
-
                     continue;
                 }
 
@@ -265,11 +276,11 @@ namespace SpeedyPathsPresets
 
         private void SetSpeedyPathsValue(ConfigFile config, string section, string key, float value)
         {
-            ConfigDefinition definition = new ConfigDefinition(section, key);
+            ConfigDefinition definition = new(section, key);
 
             if (!config.TryGetEntry<float>(definition, out ConfigEntry<float> entry))
             {
-                Jotunn.Logger.LogWarning($"Could not find SpeedyPaths config value: [{section}] {key}");
+                Logger.LogWarning($"Could not find SpeedyPaths config value: [{section}] {key}");
                 return;
             }
 
@@ -278,20 +289,34 @@ namespace SpeedyPathsPresets
 
         private void CreatePresetConfigs()
         {
-            _presets = _presetNames.Value.Split(',');
+            _presets = _presetNames.Value
+                .Split(',')
+                .Select(name => name.Trim())
+                .Where(name => !string.IsNullOrWhiteSpace(name))
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToArray();
 
-            foreach (string rawPresetName in _presets)
+            if (_presets.Length == 0)
             {
-                string presetName = rawPresetName.Trim();
+                _currentPreset = 0;
+                Logger.LogWarning("No valid SpeedyPaths preset names are configured.");
+                return;
+            }
 
-                if (string.IsNullOrWhiteSpace(presetName))
-                {
-                    continue;
-                }
+            if (_currentPreset >= _presets.Length)
+            {
+                _currentPreset = 0;
+            }
+
+            foreach (string presetName in _presets)
+            {
                 string section = $"Preset: {presetName}";
 
-                // use different Default values per preset, only preconfigured preset FastTravel will get global values enabled and set to != 1
-                bool useGlobalValuesDefault = presetName.Equals("FastTravel", StringComparison.OrdinalIgnoreCase);
+                // Only the preconfigured FastTravel preset starts with global values enabled.
+                bool useGlobalValuesDefault = presetName.Equals(
+                    "FastTravel",
+                    StringComparison.OrdinalIgnoreCase
+                );
                 float speedModifierGlobalDefault = useGlobalValuesDefault ? 3f : 1f;
                 float staminaModifierGlobalDefault = useGlobalValuesDefault ? 0.1f : 1f;
 
@@ -337,7 +362,6 @@ namespace SpeedyPathsPresets
                 foreach (string sourceSection in SpeedyPathsValueSections)
                 {
                     CreatePresetValuesFromSpeedyPaths(
-                        presetConfig,
                         _speedyPathsConfig,
                         sourceSection,
                         section
@@ -347,15 +371,14 @@ namespace SpeedyPathsPresets
         }
 
         private void CreatePresetValuesFromSpeedyPaths(
-            PresetConfig presetConfig,
             ConfigFile speedyPathsConfig,
             string sourceSection,
             string section
-            )
+        )
         {
             foreach (ConfigDefinition definition in speedyPathsConfig.Keys)
             {
-                if (definition.Section != sourceSection)
+                if (!string.Equals(definition.Section, sourceSection, StringComparison.Ordinal))
                 {
                     continue;
                 }
@@ -380,7 +403,10 @@ namespace SpeedyPathsPresets
         {
             if (!Chainloader.PluginInfos.TryGetValue(SpeedyPathsGuid, out var pluginInfo))
             {
-                Jotunn.Logger.LogWarning("SpeedyPaths plugin not found.");
+                Logger.LogWarning(
+                    $"SpeedyPaths plugin '{SpeedyPathsGuid}' not found. " +
+                    "Install the Valheim 1.0-compatible SpeedyPaths port first."
+                );
                 return null;
             }
 
@@ -394,39 +420,47 @@ namespace SpeedyPathsPresets
                 return true;
             }
 
-            Jotunn.Logger.LogWarning("SpeedyPaths config is not available.");
+            Logger.LogWarning("SpeedyPaths config is not available.");
             return false;
         }
 
         private void Update()
         {
-            if (_toggleKey.Value.IsDown())
+            if (_presets == null || _presets.Length == 0 || _toggleKey == null)
             {
-                _currentPreset++;
-
-                if (_currentPreset >= _presets.Length)
-                {
-                    _currentPreset = 0;
-                }
-
-                ApplyPresetByIndex(_currentPreset);
+                return;
             }
+
+            if (!_toggleKey.Value.IsDown())
+            {
+                return;
+            }
+
+            _currentPreset = (_currentPreset + 1) % _presets.Length;
+            ApplyPresetByIndex(_currentPreset);
         }
 
-        internal void ApplyDefaultPreset()
+        internal void ApplyDefaultPreset(Player player)
         {
+            if (player == null || player != Player.m_localPlayer)
+            {
+                return;
+            }
+
             _currentPreset = 0;
             ApplyPresetByIndex(_currentPreset);
         }
     }
 
-    [HarmonyPatch(typeof(Player), nameof(Player.OnSpawned))]
+    // Valheim 1.0 added/uses Player.OnSpawned(bool). Target the signature explicitly;
+    // targeting only the method name can become ambiguous when Harmony resolves overloads.
+    [HarmonyPatch(typeof(Player), nameof(Player.OnSpawned), new Type[] { typeof(bool) })]
     internal static class Player_OnSpawned_Patch
     {
-        private static void Postfix()
+        [HarmonyPostfix]
+        private static void Postfix(Player __instance)
         {
-            SpeedyPathsPresets.Instance?.ApplyDefaultPreset();
+            SpeedyPathsPresets.Instance?.ApplyDefaultPreset(__instance);
         }
     }
-
 }

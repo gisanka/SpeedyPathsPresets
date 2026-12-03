@@ -1,75 +1,87 @@
 param(
     [Parameter(Mandatory)]
     [ValidateSet('Debug','Release')]
-    [System.String]$Target,
-    
-    [Parameter(Mandatory)]
-    [System.String]$TargetPath,
-    
-    [Parameter(Mandatory)]
-    [System.String]$TargetAssembly,
+    [string]$Target,
 
     [Parameter(Mandatory)]
-    [System.String]$ValheimPath,
+    [string]$TargetPath,
 
     [Parameter(Mandatory)]
-    [System.String]$ProjectPath,
-    
-    [System.String]$DeployPath
+    [string]$TargetAssembly,
+
+    [string]$ValheimPath = "",
+
+    [Parameter(Mandatory)]
+    [string]$ProjectPath,
+
+    [string]$DeployPath = ""
 )
 
-##
-## if script does not run due to Execution_Policies and not being digitally signed, you can unblock it with:
-## Unblock-File -Path .\scripts\publish.ps1
-##
+$ErrorActionPreference = 'Stop'
 
-# Make sure Get-Location is the script path
-Push-Location -Path (Split-Path -Parent $MyInvocation.MyCommand.Path)
-
-# Test some preliminaries
-("$TargetPath",
- "$ValheimPath",
- "$(Get-Location)\..\libraries"
-) | % {
-    if (!(Test-Path "$_")) {Write-Error -ErrorAction Stop -Message "$_ folder is missing"}
-}
-
-# Plugin name without ".dll"
-$name = "$TargetAssembly" -Replace('.dll')
-
-# Create the mdb file
-$pdb = "$TargetPath\$name.pdb"
-if (Test-Path -Path "$pdb") {
-    Write-Host "Create mdb file for plugin $name"
-    Invoke-Expression "& `"$(Get-Location)\..\libraries\Debug\pdb2mdb.exe`" `"$TargetPath\$TargetAssembly`""
-}
-
-# Main Script
-Write-Host "Publishing for $Target from $TargetPath"
-
-if ($Target.Equals("Debug")) {
-    if ($DeployPath.Equals("")){
-        $DeployPath = "$ValheimPath\BepInEx\plugins"
+function Assert-Path([string]$Path, [string]$Description) {
+    if ([string]::IsNullOrWhiteSpace($Path) -or !(Test-Path -LiteralPath $Path)) {
+        throw "$Description is missing: $Path"
     }
-    
-    $plug = New-Item -Type Directory -Path "$DeployPath\$name" -Force
-    Write-Host "Copy $TargetAssembly to $plug"
-    Copy-Item -Path "$TargetPath\$name.dll" -Destination "$plug" -Force
-    Copy-Item -Path "$TargetPath\$name.pdb" -Destination "$plug" -Force
-    Copy-Item -Path "$TargetPath\$name.dll.mdb" -Destination "$plug" -Force
 }
 
-if($Target.Equals("Release")) {
-    Write-Host "Packaging for ThunderStore..."
-    $Package="Package"
-    $PackagePath="$ProjectPath\$Package"
+$name = [System.IO.Path]::GetFileNameWithoutExtension($TargetAssembly)
+$assemblyPath = Join-Path $TargetPath $TargetAssembly
 
-    Write-Host "$PackagePath\$TargetAssembly"
-    New-Item -Type Directory -Path "$PackagePath\plugins" -Force
-    Copy-Item -Path "$TargetPath\$TargetAssembly" -Destination "$PackagePath\plugins\$TargetAssembly" -Force
-    Copy-Item -Path "$ProjectPath\README.md" -Destination "$PackagePath\README.md" -Force
-    Compress-Archive -Path "$PackagePath\*" -DestinationPath "$TargetPath\$name.zip" -Force
+try {
+    Assert-Path $TargetPath 'Build output folder'
+    Assert-Path $assemblyPath 'Built plugin assembly'
+
+    Write-Host "Publishing $name ($Target) from $TargetPath"
+
+    if ($Target -eq 'Debug') {
+        if ([string]::IsNullOrWhiteSpace($DeployPath)) {
+            if ([string]::IsNullOrWhiteSpace($ValheimPath)) {
+                throw 'Debug deployment needs MOD_DEPLOYPATH or VALHEIM_INSTALL.'
+            }
+            $DeployPath = Join-Path $ValheimPath 'BepInEx\plugins'
+        }
+
+        $pluginPath = Join-Path $DeployPath $name
+        New-Item -ItemType Directory -Path $pluginPath -Force | Out-Null
+        Copy-Item -LiteralPath $assemblyPath -Destination $pluginPath -Force
+
+        $pdbPath = Join-Path $TargetPath "$name.pdb"
+        if (Test-Path -LiteralPath $pdbPath) {
+            Copy-Item -LiteralPath $pdbPath -Destination $pluginPath -Force
+        }
+
+        Write-Host "Deployed to $pluginPath"
+        exit 0
+    }
+
+    # Release packaging deliberately has no dependency on a Valheim installation,
+    # deploy profile, or the legacy pdb2mdb toolchain.
+    $packagePath = Join-Path $ProjectPath 'Package'
+    Assert-Path $packagePath 'Thunderstore Package folder'
+
+    $pluginsPath = Join-Path $packagePath 'plugins'
+    if (Test-Path -LiteralPath $pluginsPath) {
+        Remove-Item -LiteralPath $pluginsPath -Recurse -Force
+    }
+    New-Item -ItemType Directory -Path $pluginsPath -Force | Out-Null
+    Copy-Item -LiteralPath $assemblyPath -Destination (Join-Path $pluginsPath $TargetAssembly) -Force
+
+    $readmePath = Join-Path $ProjectPath 'README.md'
+    if (Test-Path -LiteralPath $readmePath) {
+        Copy-Item -LiteralPath $readmePath -Destination (Join-Path $packagePath 'README.md') -Force
+    }
+
+    $zipPath = Join-Path $TargetPath "$name.zip"
+    if (Test-Path -LiteralPath $zipPath) {
+        Remove-Item -LiteralPath $zipPath -Force
+    }
+
+    Compress-Archive -Path (Join-Path $packagePath '*') -DestinationPath $zipPath -Force
+    Write-Host "Package created: $zipPath"
+    exit 0
 }
-
-# Pop Location
-Pop-Location
+catch {
+    Write-Error $_
+    exit 1
+}
